@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Paper Finder</title>
+<style>
+  :root{ --bg:#fff; --fg:#000; --muted:#555; --line:#000; --tag-bg:#e8e8e8; }
+  *{box-sizing:border-box; transition:none!important; animation:none!important;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
+    font-family:-apple-system,"Noto Sans CJK JP","Hiragino Sans",sans-serif;-webkit-text-size-adjust:100%;}
+  header{position:sticky;top:0;background:var(--bg);border-bottom:2px solid var(--line);padding:10px 12px;z-index:10;}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  #q{flex:1 1 200px;font-size:20px;padding:10px 12px;border:2px solid var(--line);background:var(--bg);color:var(--fg);min-width:0;}
+  button,label.filebtn{font-size:15px;padding:10px 12px;border:2px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer;}
+  button.primary{background:#000;color:#fff;}
+  select{font-size:15px;padding:8px;border:2px solid var(--line);background:var(--bg);color:var(--fg);}
+  #controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;}
+  .meta{color:var(--muted);font-size:14px;margin-top:6px;}
+  ul#list{list-style:none;margin:0;padding:0;}
+  li.item{border-bottom:2px solid var(--line);padding:12px;}
+  .title{font-size:19px;font-weight:700;line-height:1.35;}
+  .authors{font-size:15px;margin-top:4px;}
+  .pub{font-size:14px;color:var(--muted);margin-top:3px;}
+  .tags{margin-top:6px;}
+  .tag{display:inline-block;background:var(--tag-bg);border:1px solid var(--line);font-size:12px;padding:2px 7px;margin:2px 4px 0 0;}
+  .detail{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);display:none;}
+  li.open .detail{display:block;}
+  .abstract{font-size:15px;line-height:1.5;white-space:pre-wrap;margin-bottom:10px;}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  .open-pdf{background:#000;color:#fff;padding:10px 16px;border:2px solid var(--line);}
+  .actions a{font-size:15px;text-decoration:none;color:#000;border:2px solid var(--line);padding:10px 12px;}
+  .nomatch{font-size:13px;color:var(--muted);}
+  mark{background:#000;color:#fff;padding:0 1px;}
+  #empty{padding:22px 14px;color:var(--muted);font-size:15px;line-height:1.7;}
+  .count{font-size:13px;color:var(--muted);padding:6px 12px;}
+  #fallback{display:none;}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <input id="q" type="search" placeholder="著者・タイトル・年・誌名・ラベルで検索" autocomplete="off">
+    <button id="clear">×</button>
+  </div>
+  <div id="controls">
+    <button id="bibbtn">BibTeX選択</button>
+    <button id="folderbtn">フォルダ選択</button>
+    <button id="rescanbtn">再スキャン</button>
+    <select id="sort">
+      <option value="year_desc">新しい順</option>
+      <option value="year_asc">古い順</option>
+      <option value="title">タイトル順</option>
+      <option value="author">著者順</option>
+    </select>
+    <span id="fallback">
+      <label class="filebtn">.bib(PC用)<input id="file" type="file" style="display:none"></label>
+    </span>
+  </div>
+  <div class="meta" id="meta"></div>
+</header>
+<div class="count" id="count"></div>
+<ul id="list"></ul>
+<div id="empty">
+  <b>使い方</b><br>
+  1. <b>BibTeX選択</b>でPaperpileから書き出した .bib を選ぶ。<br>
+  2. <b>フォルダ選択</b>で、PDFの入ったフォルダ（Paperpile / All Papers など）を選ぶ。配下のPDFを全部読み、著者・年・タイトルで各文献に自動照合します。<br>
+  3. 検索して項目をタップ→<b>PDFを開く</b>。開くアプリの選択でNeoReaderを選ぶ（既定に設定可）。<br>
+  ※ 選んだBibTeXと索引は端末内に保存され、次回は自動復元。PDFを足したら「再スキャン」。
+</div>
+
+<script>
+"use strict";
+var HAS_NATIVE = (typeof window.Android !== 'undefined' && window.Android && typeof window.Android.pickFolder === 'function');
+
+/* ---------- BibTeX パーサ ---------- */
+function parseBibtex(text){
+  var entries=[], i=0, n=text.length;
+  function skipWs(){ while(i<n && /\s/.test(text[i])) i++; }
+  while(i<n){
+    while(i<n && text[i]!=='@') i++;
+    if(i>=n) break;
+    i++;
+    var type='';
+    while(i<n && /[A-Za-z]/.test(text[i])){ type+=text[i]; i++; }
+    type=type.toLowerCase();
+    skipWs();
+    if(text[i]!=='{'){ continue; }
+    i++;
+    if(type==='comment'||type==='preamble'||type==='string'){
+      var depth=1;
+      while(i<n && depth>0){ if(text[i]==='{')depth++; else if(text[i]==='}')depth--; i++; }
+      continue;
+    }
+    skipWs();
+    var key='';
+    while(i<n && text[i]!==',' && text[i]!=='}' && !/\s/.test(text[i])){ key+=text[i]; i++; }
+    var fields={};
+    while(i<n){
+      skipWs();
+      if(text[i]==='}'){ i++; break; }
+      if(text[i]===','){ i++; skipWs(); }
+      if(text[i]==='}'){ i++; break; }
+      var name='';
+      while(i<n && /[A-Za-z0-9_\-]/.test(text[i])){ name+=text[i]; i++; }
+      name=name.toLowerCase();
+      skipWs();
+      if(text[i]!=='='){ while(i<n && text[i]!=='}') i++; if(text[i]==='}') i++; break; }
+      i++;
+      skipWs();
+      var val='';
+      if(text[i]==='{'){
+        var d=0;
+        do{ var c=text[i];
+          if(c==='{'){ d++; if(d>1) val+=c; }
+          else if(c==='}'){ d--; if(d>0) val+=c; }
+          else val+=c;
+          i++;
+        } while(i<n && d>0);
+      } else if(text[i]==='"'){
+        i++; var dq=0;
+        while(i<n){ var ch=text[i];
+          if(ch==='{') dq++;
+          else if(ch==='}') dq--;
+          else if(ch==='"' && dq===0){ i++; break; }
+          val+=ch; i++;
+        }
+      } else {
+        while(i<n && text[i]!==',' && text[i]!=='}' && !/\s/.test(text[i])){ val+=text[i]; i++; }
+      }
+      if(name) fields[name]=val.trim();
+    }
+    if(key||Object.keys(fields).length) entries.push({type:type,key:key,fields:fields});
+  }
+  return entries;
+}
+
+/* ---------- 正規化 ---------- */
+function cleanTex(s){
+  if(!s) return '';
+  return s.replace(/\\&/g,'&').replace(/\\%/g,'%').replace(/\\_/g,'_')
+    .replace(/\\#/g,'#').replace(/\\\$/g,'$')
+    .replace(/[{}]/g,'').replace(/\\['`^"~=.]/g,'')
+    .replace(/\s+/g,' ').trim();
+}
+function formatAuthors(raw){
+  if(!raw) return [];
+  var parts=raw.split(/\s+and\s+/i).map(function(a){return a.trim();}).filter(Boolean);
+  return parts.map(function(p){
+    if(p.indexOf(',')>=0){ var a=p.split(','); return (a[1]?a[1].trim()+' ':'')+a[0].trim(); }
+    return p;
+  }).map(cleanTex);
+}
+function norm(s){
+  return (s||'').toLowerCase().normalize('NFKD')
+    .replace(/[̀-ͯ]/g,'')
+    .replace(/[^a-z0-9぀-ヿ一-鿿]+/g,' ').trim();
+}
+
+/* ---------- レコード ---------- */
+var DATA=[], INDEX=[];
+function el(id){ return document.getElementById(id); }
+
+function buildRecords(entries){
+  return entries.map(function(e){
+    var f=e.fields;
+    var authors=formatAuthors(f.author||f.editor||'');
+    var title=cleanTex(f.title||'(無題)');
+    var year=(f.year||f.date||'').toString().slice(0,4);
+    var journal=cleanTex(f.journal||f.booktitle||f.publisher||f.journaltitle||'');
+    var labels=(f.keywords||f.tags||'').split(/[;,]/).map(function(s){return cleanTex(s);}).filter(Boolean);
+    var abstract=cleanTex(f.abstract||'');
+    var doi=(f.doi||'').replace(/^https?:\/\/(dx\.)?doi\.org\//,'').trim();
+    var firstAuthor=authors[0]||'';
+    var lastname=norm((firstAuthor.split(/\s+/).pop()||''));
+    var titlewords=norm(title).split(/\s+/).filter(function(w){return w.length>=4;}).slice(0,10);
+    var hay=[title,authors.join(' '),year,journal,labels.join(' '),e.key,abstract,doi].join(' ').toLowerCase();
+    return {key:e.key,title:title,authors:authors,year:year,journal:journal,labels:labels,
+      abstract:abstract,doi:doi,lastname:lastname,titlewords:titlewords,hay:hay};
+  });
+}
+
+/* ---------- PDF索引とマッチング ---------- */
+function setIndex(arr){
+  INDEX = arr.map(function(o){ return {n:norm(o.name), uri:o.uri, name:o.name}; });
+}
+function matchPath(rec){
+  if(!INDEX.length) return null;
+  var best=null,bestScore=0;
+  var ln=rec.lastname, yr=rec.year, tw=rec.titlewords;
+  for(var i=0;i<INDEX.length;i++){
+    var nm=INDEX[i].n, sc=0;
+    if(ln && nm.indexOf(ln)>=0) sc+=3;
+    if(yr && nm.indexOf(yr)>=0) sc+=2;
+    var tc=0; for(var j=0;j<tw.length;j++){ if(tw[j] && nm.indexOf(tw[j])>=0) tc++; }
+    sc+=tc;
+    if(sc>bestScore || (sc===bestScore && best && INDEX[i].n.length<best.n.length)){ bestScore=sc; best=INDEX[i]; }
+  }
+  return (best && bestScore>=4) ? best : null;
+}
+
+/* ---------- 検索・描画 ---------- */
+function tokens(q){ return q.toLowerCase().split(/\s+/).filter(Boolean); }
+function escapeHtml(s){return s.replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function highlight(text,toks){
+  var out=escapeHtml(text);
+  if(!toks.length) return out;
+  var S='', E='';
+  toks.forEach(function(t){
+    if(!t) return;
+    var re=new RegExp('('+t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi');
+    out=out.replace(re,S+'$1'+E);
+  });
+  return out.split(S).join('<mark>').split(E).join('</mark>');
+}
+function sortRecords(arr){
+  var mode=el('sort').value, a=arr.slice();
+  if(mode==='year_desc') a.sort(function(x,y){return (y.year||'0').localeCompare(x.year||'0');});
+  else if(mode==='year_asc') a.sort(function(x,y){return (x.year||'9999').localeCompare(y.year||'9999');});
+  else if(mode==='title') a.sort(function(x,y){return x.title.localeCompare(y.title,'ja');});
+  else if(mode==='author') a.sort(function(x,y){return (x.authors[0]||'').localeCompare(y.authors[0]||'','ja');});
+  return a;
+}
+function render(){
+  var q=el('q').value.trim(), toks=tokens(q);
+  var res=DATA.filter(function(r){ return toks.every(function(t){ return r.hay.indexOf(t)>=0; }); });
+  res=sortRecords(res);
+  var MAX=500, shown=res.slice(0,MAX);
+  el('count').textContent = DATA.length ? (res.length+' 件'+(res.length>MAX?'（上位'+MAX+'件）':'')) : '';
+  el('empty').style.display = DATA.length ? 'none':'block';
+  var list=el('list'); list.innerHTML='';
+  var frag=document.createDocumentFragment();
+  shown.forEach(function(r){
+    var li=document.createElement('li'); li.className='item';
+    var pub=[r.year,r.journal].filter(Boolean).join(' · ');
+    var tagsHtml=r.labels.map(function(l){return '<span class="tag">'+escapeHtml(l)+'</span>';}).join('');
+    var m=matchPath(r);
+    var pdfBtn = m
+      ? '<button class="open-pdf" data-uri="'+escapeHtml(m.uri)+'">PDFを開く</button>'
+      : '<span class="nomatch">PDF未一致</span>';
+    var doiLink = r.doi ? '<a href="https://doi.org/'+escapeHtml(r.doi)+'" target="_blank" rel="noopener">DOI</a>' : '';
+    li.innerHTML =
+      '<div class="title">'+highlight(r.title,toks)+'</div>'+
+      '<div class="authors">'+highlight(r.authors.join(', '),toks)+'</div>'+
+      (pub?'<div class="pub">'+highlight(pub,toks)+'</div>':'')+
+      (tagsHtml?'<div class="tags">'+tagsHtml+'</div>':'')+
+      '<div class="detail">'+
+        (r.abstract?'<div class="abstract">'+highlight(r.abstract,toks)+'</div>':'')+
+        '<div class="actions">'+pdfBtn+doiLink+'</div>'+
+        (m?'<div class="nomatch">'+escapeHtml(m.name)+'</div>':'')+
+      '</div>';
+    li.addEventListener('click',function(ev){
+      if(ev.target.closest('a')||ev.target.closest('button')) return;
+      li.classList.toggle('open');
+    });
+    frag.appendChild(li);
+  });
+  list.appendChild(frag);
+}
+
+/* ---------- 読み込み ---------- */
+function loadBib(text){
+  try{
+    DATA=buildRecords(parseBibtex(text));
+    try{ localStorage.setItem('pf_bib', text); }catch(e){}
+    updateMeta();
+    render();
+  }catch(err){ el('meta').textContent='読み込みエラー: '+err.message; }
+}
+function updateMeta(){
+  var matched=DATA.filter(function(r){return matchPath(r);}).length;
+  el('meta').textContent = '文献 '+DATA.length+' 件 / 索引 '+INDEX.length+' 件 / PDF一致 '+matched+' 件';
+}
+
+/* ---------- ネイティブからのコールバック ---------- */
+window.onBibText=function(text){ loadBib(text); };
+window.onPdfIndex=function(arr){
+  setIndex(arr);
+  try{ localStorage.setItem('pf_index', JSON.stringify(arr)); }catch(e){}
+  updateMeta(); render();
+};
+window.onScanStart=function(){ el('meta').textContent='フォルダをスキャン中...'; };
+window.onNativeMessage=function(msg){ el('meta').textContent=msg; };
+
+/* ---------- イベント ---------- */
+el('bibbtn').addEventListener('click',function(){
+  if(HAS_NATIVE) window.Android.pickBib();
+  else el('file').click();
+});
+el('folderbtn').addEventListener('click',function(){
+  if(HAS_NATIVE) window.Android.pickFolder();
+  else el('meta').textContent='フォルダ選択は端末アプリでのみ有効です。';
+});
+el('rescanbtn').addEventListener('click',function(){
+  if(HAS_NATIVE) window.Android.rescan();
+});
+document.addEventListener('click',function(e){
+  var b=e.target.closest('button.open-pdf');
+  if(b){
+    var uri=b.getAttribute('data-uri');
+    if(HAS_NATIVE) window.Android.openPdf(uri);
+    else window.open(uri,'_blank');
+  }
+});
+var t=null;
+el('q').addEventListener('input',function(){ clearTimeout(t); t=setTimeout(render,120); });
+el('clear').addEventListener('click',function(){ el('q').value=''; render(); el('q').focus(); });
+el('sort').addEventListener('change',render);
+
+/* PC用フォールバック（ブラウザで開いたとき） */
+if(!HAS_NATIVE){
+  el('fallback').style.display='inline';
+  el('folderbtn').style.display='none';
+  el('rescanbtn').style.display='none';
+  el('file').addEventListener('change',function(e){
+    var f=e.target.files[0]; if(!f) return;
+    var rd=new FileReader(); rd.onload=function(){ loadBib(rd.result); }; rd.readAsText(f);
+  });
+}
+
+/* ---------- 復元 ---------- */
+(function restore(){
+  try{
+    var idx=localStorage.getItem('pf_index'); if(idx) setIndex(JSON.parse(idx));
+    var bib=localStorage.getItem('pf_bib'); if(bib) loadBib(bib);
+  }catch(e){}
+})();
+</script>
+</body>
+</html>

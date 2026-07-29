@@ -198,6 +198,10 @@ function matchPath(rec){
   }
   return (best && bestScore>=4) ? best : null;
 }
+/* 照合は読み込み時に一度だけ計算し各レコードに保持（検索時は再計算しない） */
+function recomputeMatches(){
+  for(var i=0;i<DATA.length;i++){ DATA[i].matched = matchPath(DATA[i]); }
+}
 
 /* ---------- 検索・描画 ---------- */
 function tokens(q){ return q.toLowerCase().split(/\s+/).filter(Boolean); }
@@ -234,7 +238,7 @@ function render(){
     var li=document.createElement('li'); li.className='item';
     var pub=[r.year,r.journal].filter(Boolean).join(' · ');
     var tagsHtml=r.labels.map(function(l){return '<span class="tag">'+escapeHtml(l)+'</span>';}).join('');
-    var m=matchPath(r);
+    var m=r.matched;
     var pdfBtn = m
       ? '<button class="open-pdf" data-uri="'+escapeHtml(m.uri)+'">PDFを開く</button>'
       : '<span class="nomatch">PDF未一致</span>';
@@ -263,12 +267,14 @@ function loadBib(text){
   try{
     DATA=buildRecords(parseBibtex(text));
     try{ localStorage.setItem('pf_bib', text); }catch(e){}
+    recomputeMatches();
     updateMeta();
     render();
   }catch(err){ el('meta').textContent='読み込みエラー: '+err.message; }
 }
 function updateMeta(){
-  var matched=DATA.filter(function(r){return matchPath(r);}).length;
+  var matched=0;
+  for(var i=0;i<DATA.length;i++){ if(DATA[i].matched) matched++; }
   el('meta').textContent = '文献 '+DATA.length+' 件 / 索引 '+INDEX.length+' 件 / PDF一致 '+matched+' 件';
 }
 
@@ -277,9 +283,11 @@ window.onBibText=function(text){ loadBib(text); };
 window.onPdfIndex=function(arr){
   setIndex(arr);
   try{ localStorage.setItem('pf_index', JSON.stringify(arr)); }catch(e){}
+  recomputeMatches();
   updateMeta(); render();
 };
 window.onScanStart=function(){ el('meta').textContent='フォルダをスキャン中...'; };
+window.onScanProgress=function(n){ el('meta').textContent='スキャン中... '+n+' 件'; };
 window.onNativeMessage=function(msg){ el('meta').textContent=msg; };
 
 /* ---------- イベント ---------- */

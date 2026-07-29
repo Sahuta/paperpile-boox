@@ -112,6 +112,10 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun reportProgress(n: Int) {
+        web.post { web.evaluateJavascript("window.onScanProgress && window.onScanProgress($n)", null) }
+    }
+
     /** ツリー配下の PDF を再帰列挙（DocumentsContract を直接使い高速化） */
     private fun listPdfs(treeUri: Uri): JSONArray {
         val out = JSONArray()
@@ -122,6 +126,7 @@ class MainActivity : Activity() {
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE
         )
+        var found = 0
         while (stack.isNotEmpty()) {
             val docId = stack.removeLast()
             val childrenUri =
@@ -136,6 +141,8 @@ class MainActivity : Activity() {
                     } else if (name.endsWith(".pdf", ignoreCase = true)) {
                         val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                         out.put(JSONObject().put("name", name).put("uri", fileUri.toString()))
+                        found++
+                        if (found % 100 == 0) reportProgress(found)
                     }
                 }
             }

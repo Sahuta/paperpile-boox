@@ -1,7 +1,8 @@
 # Paper Finder for Boox
 
-PaperpileのBibTeXを読み込み、著者・タイトル・年・誌名・ラベル・abstractを横断検索し、
-一致するPDFをNeoReader等の外部ビューアで開くBoox（Android）向けアプリ。
+PaperpileのBibTeXを読み込んで一覧化するBoox向けアプリ。
+bibtexをもとに著者・タイトル・年・誌名・ラベル・abstractの検索に対応。
+PDFをNeoReader等の外部ビューアで開く。
 
 - 管理はPaperpile、閲覧はBoox＋NeoReaderという運用向け。
 - BibTeXにPDFパスが無いため、選んだフォルダ配下のPDFファイル名と
@@ -46,7 +47,7 @@ PaperpileのBibTeXを読み込み、著者・タイトル・年・誌名・ラ�
      Google Driveへ自動書き出ししたファイルを使う。
 2. **フォルダ選択**：PDFの入ったフォルダを選ぶ（例：Google Driveを同期した
    `Paperpile` または `All Papers`）。配下のPDFを再帰的に読み、各文献に照合。
-   - Boox本体にPDF実体があること（Driveのストリーミングのみだと開けない）。
+  PaperpileフォルダがGoogleDriveにある場合FolderSyncを使って特定フォルダにダウンロードしておくと良い。
 3. 検索して項目をタップ →「**PDFを開く**」→ 開くアプリでNeoReaderを選ぶ。
    NeoReaderを既定にすれば以後は一発で開く。
 4. PDFを追加したら「**再スキャン**」。BibTeXと索引は端末に保存され次回自動復元。

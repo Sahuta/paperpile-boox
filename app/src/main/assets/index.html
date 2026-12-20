@@ -23,6 +23,7 @@
   li.item{border-bottom:2px solid var(--line);padding:12px;}
   .title{font-size:19px;font-weight:700;line-height:1.35;}
   .authors{font-size:15px;margin-top:4px;}
+  .au{font:inherit;padding:0;border:none;background:none;color:inherit;text-decoration:underline;cursor:pointer;}
   .pub{font-size:14px;color:var(--muted);margin-top:3px;}
   .tags{margin-top:6px;}
   .tag{display:inline-block;background:var(--tag-bg);border:1px solid var(--line);font-size:12px;padding:3px 8px;margin:2px 4px 0 0;color:var(--fg);cursor:pointer;line-height:1.2;}
@@ -63,7 +64,7 @@
     <select id="sort">
       <option value="added">追加順</option>
       <option value="added_rev">追加順（逆）</option>
-      <option value="year_desc">新しい順（年）</option>
+      <option value="year_desc" selected>新しい順（年）</option>
       <option value="year_asc">古い順（年）</option>
       <option value="title">タイトル順</option>
       <option value="author">著者順</option>
@@ -176,6 +177,30 @@ function formatAuthors(raw){
     return p;
   }).map(cleanTex);
 }
+/* 著者ごとに、検索欄に入れる文字列（姓, 名）と、同一著者判定用の姓・名の語を作る */
+function parsePeople(raw){
+  if(!raw) return [];
+  var parts=raw.split(/\s+and\s+/i).map(function(a){return a.trim();}).filter(Boolean);
+  return parts.map(function(p){
+    if(p.indexOf(',')>=0){
+      var a=p.split(','), last=cleanTex(a[0]), first=cleanTex(a[1]||'');
+      return {q:last+', '+first, last:norm(last), given:norm(first).split(' ').filter(Boolean)};
+    }
+    var name=cleanTex(p);
+    return {q:name, last:norm(name), given:[]};
+  });
+}
+/* 姓が一致し、名を前から語ごとに比べて、片方がイニシャルなら頭文字が一致、両方フルなら綴りが一致 */
+function sameAuthor(a,b){
+  if(a.last!==b.last) return false;
+  var n=Math.min(a.given.length,b.given.length);
+  for(var i=0;i<n;i++){
+    var x=a.given[i], y=b.given[i];
+    if(x.length===1||y.length===1){ if(x[0]!==y[0]) return false; }
+    else if(x!==y) return false;
+  }
+  return true;
+}
 function norm(s){
   return (s||'').toLowerCase().normalize('NFKD')
     .replace(/[̀-ͯ]/g,'')
@@ -190,6 +215,7 @@ function buildRecords(entries){
   return entries.map(function(e, idx){
     var f=e.fields;
     var authors=formatAuthors(f.author||f.editor||'');
+    var people=parsePeople(f.author||f.editor||'');
     var title=cleanTex(f.title||'(無題)');
     var year=(f.year||f.date||'').toString().slice(0,4);
     var journal=cleanTex(f.journal||f.booktitle||f.publisher||f.journaltitle||'');
@@ -213,7 +239,7 @@ function buildRecords(entries){
       doi: norm(doi)
     };
     F.all=[F.title,F.author,F.year,F.journal,F.kw,F.key,F.abstract,F.doi,F.type].join(' ');
-    return {ord:idx,key:e.key,title:title,authors:authors,year:year,journal:journal,labels:labels,
+    return {ord:idx,key:e.key,title:title,authors:authors,people:people,year:year,journal:journal,labels:labels,
       abstract:abstract,doi:doi,type:type,lastname:lastname,titlewords:titlewords,F:F};
   });
 }
@@ -258,7 +284,12 @@ function parseQuery(q, defField){
     var ci=tok.indexOf(':');
     if(ci>0){
       var fk=tok.slice(0,ci).toLowerCase();
-      if(FIELD_ALIAS[fk]) return {field:FIELD_ALIAS[fk], value:norm(tok.slice(ci+1))};
+      var v=tok.slice(ci+1);
+      if(FIELD_ALIAS[fk]==='author' && v.indexOf(',')>=0){
+        var person=parsePeople(v)[0];
+        if(person) return {field:'author', value:norm(v), person:person};
+      }
+      if(FIELD_ALIAS[fk]) return {field:FIELD_ALIAS[fk], value:norm(v)};
     }
     return {field:defField||null, value:norm(tok)};
   }).filter(function(c){ return c.value; });
@@ -266,6 +297,10 @@ function parseQuery(q, defField){
 function matchQuery(rec, clauses){
   for(var i=0;i<clauses.length;i++){
     var c=clauses[i];
+    if(c.person){
+      if(!rec.people.some(function(p){ return sameAuthor(p,c.person); })) return false;
+      continue;
+    }
     var hay = c.field ? (rec.F[c.field]||'') : rec.F.all;
     if(hay.indexOf(c.value)<0) return false;
   }
@@ -315,7 +350,9 @@ function render(){
     var doiLink = r.doi ? '<a href="https://doi.org/'+escapeHtml(r.doi)+'" target="_blank" rel="noopener">DOI</a>' : '';
     li.innerHTML =
       '<div class="title">'+highlight(r.title,toks)+'</div>'+
-      '<div class="authors">'+highlight(r.authors.join(', '),toks)+'</div>'+
+      '<div class="authors">'+r.authors.map(function(a,i){
+        return '<button class="au" data-au="'+escapeHtml(r.people[i].q)+'">'+highlight(a,toks)+'</button>';
+      }).join(', ')+'</div>'+
       (pub?'<div class="pub">'+highlight(pub,toks)+'</div>':'')+
       (tagsHtml?'<div class="tags">'+tagsHtml+'</div>':'')+
       '<div class="detail">'+
@@ -388,6 +425,13 @@ document.addEventListener('click',function(e){
     var uri=b.getAttribute('data-uri');
     if(HAS_NATIVE) window.Android.openPdf(uri);
     else window.open(uri,'_blank');
+    return;
+  }
+  var au=e.target.closest('button.au');
+  if(au){
+    var box=el('q'), add='author:"'+au.getAttribute('data-au')+'"';
+    box.value=(box.value.trim()?box.value.trim()+' ':'')+add;
+    render();
     return;
   }
   var tg=e.target.closest('button.tag');

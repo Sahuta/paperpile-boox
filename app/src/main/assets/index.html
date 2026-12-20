@@ -17,7 +17,6 @@
   select{font-size:15px;padding:8px;border:2px solid var(--line);background:var(--bg);color:var(--fg);}
   #scopes{margin-top:8px;gap:6px;}
   .scope{font-size:16px;padding:11px 16px;min-height:46px;}
-  .scope.active{background:#000;color:#fff;font-weight:700;}
   #controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;}
   .meta{color:var(--muted);font-size:14px;margin-top:6px;}
   ul#list{list-style:none;margin:0;padding:0;}
@@ -49,7 +48,6 @@
     <button id="clear">×</button>
   </div>
   <div id="scopes" class="row">
-    <button class="scope active" data-scope="all">すべて</button>
     <button class="scope" data-scope="author">著者</button>
     <button class="scope" data-scope="title">タイトル</button>
     <button class="scope" data-scope="year">年</button>
@@ -244,7 +242,6 @@ function recomputeMatches(){
 }
 
 /* ---------- 検索（タップでフィールド切替＋フィールド指定構文） ---------- */
-var SCOPE='all';
 var FIELD_ALIAS={author:'author',au:'author',title:'title',ti:'title',abstract:'abstract',ab:'abstract',
   journal:'journal',jo:'journal',kw:'kw',keyword:'kw',tag:'kw',label:'kw',year:'year',yr:'year',
   type:'type',key:'key',cite:'key',doi:'doi'};
@@ -298,7 +295,7 @@ function sortRecords(arr){
 }
 function render(){
   var q=el('q').value.trim();
-  var clauses=parseQuery(q, SCOPE!=='all'?SCOPE:null);
+  var clauses=parseQuery(q);
   var toks=clauses.map(function(c){return c.value;}).filter(Boolean);
   var res=DATA.filter(function(r){ return matchQuery(r, clauses); });
   res=sortRecords(res);
@@ -402,14 +399,12 @@ document.addEventListener('click',function(e){
     return;
   }
 });
-// スコープ・チップ（タップで検索対象を切替。コロン入力不要）
+// スコープ・チップ（タップで入力欄の末尾に author: などを差し込む）
 Array.prototype.forEach.call(document.querySelectorAll('.scope'),function(btn){
   btn.addEventListener('click',function(){
-    SCOPE=btn.getAttribute('data-scope');
-    Array.prototype.forEach.call(document.querySelectorAll('.scope'),function(x){
-      x.classList.toggle('active', x===btn);
-    });
-    render(); el('q').focus();
+    var box=el('q'), add=btn.getAttribute('data-scope')+':';
+    box.value=(box.value.trim()?box.value.trim()+' ':'')+add;
+    render(); box.focus();
   });
 });
 el('helpbtn').addEventListener('click',function(){

@@ -55,6 +55,10 @@ class MainActivity : Activity() {
         fun pickBib() = runOnUiThread {
             val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
             i.addCategory(Intent.CATEGORY_OPENABLE)
+            i.addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
             i.type = "*/*"   // .bib は登録MIMEが無いので絞らない
             startActivityForResult(i, REQ_BIB)
         }
@@ -63,6 +67,20 @@ class MainActivity : Activity() {
         fun rescan() = runOnUiThread {
             val saved = prefs().getString(KEY_TREE, null)
             if (saved != null) enumerateAndSend(Uri.parse(saved))
+        }
+
+        /** 保存済みの .bib を裏で再読込して JS に渡す（起動時のギャップ検知用） */
+        @JavascriptInterface
+        fun reloadBib() {
+            val us = prefs().getString(KEY_BIB, null) ?: return
+            Thread {
+                try {
+                    val text = contentResolver.openInputStream(Uri.parse(us))
+                        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@Thread
+                    val quoted = JSONObject.quote(text)
+                    web.post { web.evaluateJavascript("window.onBibText($quoted)", null) }
+                } catch (_: Exception) {}
+            }.start()
         }
 
         @JavascriptInterface
@@ -93,6 +111,12 @@ class MainActivity : Activity() {
                 enumerateAndSend(uri)
             }
             REQ_BIB -> {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+                prefs().edit().putString(KEY_BIB, uri.toString()).apply()
                 try {
                     val text = contentResolver.openInputStream(uri)
                         ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
@@ -162,5 +186,6 @@ class MainActivity : Activity() {
         private const val REQ_TREE = 1
         private const val REQ_BIB = 2
         private const val KEY_TREE = "tree"
+        private const val KEY_BIB = "bib"
     }
 }
